@@ -67,8 +67,8 @@ jobs:
             \) -delete
             echo "after strip ($dir): $(du -sh "$dir" | cut -f1)"
           done
-          tar -C work_win -cf - . | xz -6 -T0 > mirror/camoucat-win64.tar.xz
-          tar -C work_lin -cf - . | xz -6 -T0 > mirror/camoucat-linux64.tar.xz
+          tar -C work_win -cf - . | xz -9e -T0 > mirror/camoucat-win64.tar.xz
+          tar -C work_lin -cf - . | xz -9e -T0 > mirror/camoucat-linux64.tar.xz
           rm -rf camoucat-win64.zip camoucat-linux64.zip work_win work_lin \
             release.json assets.tsv
           ls -lh mirror
@@ -106,6 +106,7 @@ jobs:
       - name: Publish to mirror-latest tag
         uses: softprops/action-gh-release@v2
         with:
+          make_latest: false
           tag_name: mirror-latest
           name: Mirrored Engine & Tor Binaries
           body: |

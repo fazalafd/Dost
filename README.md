@@ -77,7 +77,7 @@ platforms without a mirrored asset fall back to the previous
 per-release mirror zip, then the official upstream source
 (`DOST_NO_MIRROR=1` forces upstream, `DOST_MIRROR_BASE` points at a
 fork / future dost-engine repo). Camoucat is MPL-2.0, Tor BSD-3-Clause.
-(When a separate `aminafd/dost-engine` mirror repo exists, switching
+(When a separate `fazalafd/Dost-engine` mirror repo exists, switching
 is one line: point `MIRROR_BASE` in `launcher/setup.py` -- or set
 `DOST_MIRROR_BASE` -- at its `releases/download/latest`; until then
 the default stays this repo's `mirror-latest` tag.)

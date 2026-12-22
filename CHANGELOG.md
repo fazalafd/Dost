@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.6 - 2026-12-22
+
+Release current `main` as v0.3.6. No additional application-code changes
+relative to v0.3.5.
+
 ## v0.3.5 - 2026-12-14
 
 Windows polish:

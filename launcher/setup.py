@@ -372,7 +372,7 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
     The fallback validates every member path stays inside dest and
     rejects links/devices, so it never extracts blindly."""
     extract_dest = dest
-    if os.name == "nt":
+    if os.name == "nt" and len(str(Path(dest).resolve())) > 180:
         # \\?\ prefix lifts the 260-char MAX_PATH limit that made
         # deep font paths fail extraction on Windows.
         resolved = str(Path(dest).resolve())
@@ -453,7 +453,7 @@ def _extract_engine_zip(archive: Path, engine_dir: Path, log=print) -> Path:
             if dest != target and dest not in target.parents:
                 raise RuntimeError(f"unsafe path in archive: {member.filename!r}")
         extract_dir = engine_dir
-        if os.name == "nt":
+        if os.name == "nt" and len(str(engine_dir.resolve())) > 180:
             resolved = str(engine_dir.resolve())
             if not resolved.startswith("\\\\?\\"):
                 extract_dir = Path("\\\\?\\" + resolved)
@@ -817,7 +817,7 @@ def _extract_engine_zip_keep(archive: Path, engine_dir: Path, log=print):
             if dest != target and dest not in target.parents:
                 raise RuntimeError(f"unsafe path in archive: {member.filename!r}")
         extract_dir = engine_dir
-        if os.name == "nt":
+        if os.name == "nt" and len(str(engine_dir.resolve())) > 180:
             resolved = str(engine_dir.resolve())
             if not resolved.startswith("\\\\?\\"):
                 extract_dir = Path("\\\\?\\" + resolved)

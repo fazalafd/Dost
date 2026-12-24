@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.3.9 - 2026-12-24
+## v0.4.0 (Version 4) - 2026-12-24
 
 Two editions, chosen at first-run setup (saved to ~/.dost/edition.txt,
 CLI: `setup --edition light|full`):

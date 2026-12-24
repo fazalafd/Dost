@@ -409,7 +409,7 @@ class ProfileStore:
         user, password = profile_credentials(profile.name)
         return Upstream("socks5", "127.0.0.1", tor_port, user, password)
 
-    def _start_forwarder(self, profile: Profile):
+    def _start_forwarder(self, profile: Profile, on_status=None):
         """Start tor (if the mode needs it) + local forwarder.
 
         Returns (forwarder_or_None, tor_or_None, tor_port).
@@ -436,12 +436,12 @@ class ProfileStore:
         elif mode == "tor":
             tor = TorManager(self.home, socks_port=tor_port,
                              project_root=self.project_root)
-            tor.start()
+            tor.start(on_status=on_status)
             upstream = self._tor_upstream(profile, tor_port)
         elif mode == "tor_then_proxy":
             tor = TorManager(self.home, socks_port=tor_port,
                              project_root=self.project_root)
-            tor.start()
+            tor.start(on_status=on_status)
             upstream = self.resolve_upstream(profile)
             upstream.via = self._tor_upstream(profile, tor_port)
         elif mode == "proxy_then_tor":
@@ -453,7 +453,7 @@ class ProfileStore:
                              project_root=self.project_root,
                              upstream_proxy=self.resolve_upstream(profile),
                              data_subdir=f"tor-proxy-{digest}")
-            tor.start()
+            tor.start(on_status=on_status)
             upstream = self._tor_upstream(profile, tor_port)
         else:  # pragma: no cover - validate() guards
             raise ValueError(f"unknown proxy_mode {mode!r}")
@@ -598,7 +598,8 @@ class ProfileStore:
 
     def launch(self, name: str, extra_args: list[str] | None = None,
                detach: bool = False, on_started=None,
-               geoip: bool = True, force: bool = False) -> subprocess.Popen:
+               geoip: bool = True, force: bool = False,
+               on_status=None) -> subprocess.Popen:
         """Exec the Camoufox binary directly (no Playwright).
 
         Foreground by default: the launcher supervises the proxy forwarder /
@@ -618,12 +619,13 @@ class ProfileStore:
         profile = self.get(name)
         return self._launch_profile(
             profile, self.browser_dir(name), extra_args=extra_args,
-            detach=detach, on_started=on_started, geoip=geoip, force=force)
+            detach=detach, on_started=on_started, geoip=geoip, force=force,
+            on_status=on_status)
 
     def launch_burner(self, proxy_mode: str = "tor", proxy_url: str = "",
                       os_name: str | None = None,
                       extra_args: list[str] | None = None,
-                      force: bool = False) -> subprocess.Popen:
+                      force: bool = False, on_status=None) -> subprocess.Popen:
         """One-click burner: fresh fingerprint seed, fresh Tor circuit
         credentials (or chosen proxy), temporary profile directory,
         never registered in profiles.json. On exit the temp directory
@@ -655,7 +657,7 @@ class ProfileStore:
     def _launch_profile(self, profile: Profile, browser_dir: Path,
                         extra_args=None, detach: bool = False,
                         on_started=None, geoip: bool = True,
-                        force: bool = False) -> subprocess.Popen:
+                        force: bool = False, on_status=None) -> subprocess.Popen:
         name = profile.name
         if detach and profile.proxy_mode in PROXIED_MODES:
             raise ValueError(
@@ -679,7 +681,12 @@ class ProfileStore:
         forwarder: ProxyForwarder | None = None
         tor: TorManager | None = None
         try:
-            forwarder, tor, tor_port = self._start_forwarder(profile)
+            if on_status:
+                on_status(f"Preparing {name} ({profile.proxy_mode})…")
+            forwarder, tor, tor_port = self._start_forwarder(
+                profile, on_status=on_status)
+            if on_status:
+                on_status(f"Opening browser window for {name}…")
             self._write_managed_prefs(
                 profile,
                 self._proxy_prefs(profile, forwarder.port if forwarder else None, tor_port),

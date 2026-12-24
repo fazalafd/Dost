@@ -11,6 +11,9 @@ Real-laptop fixes for v0.4.0:
   (partial .part kept for resume); setup never downloads an engine
   that is already present/imported. Pressing Setup during a
   download explains instead of starting a second one.
+- Launch progress dialog with live Tor bootstrap status
+  (elapsed + Bootstrapped %, 90s timeout with error + log tail);
+  Tor console window hidden on Windows (output to tor.log).
 - Single-instance warning if another Dost window (e.g. old v0.3.8
   still downloading) appears to be running.
 

@@ -107,7 +107,7 @@ class TorManager:
                 "listening": _port_open(self.socks_port),
                 "managed_pid": self.process.pid if self.process and self.process.poll() is None else None}
 
-    def start(self, timeout: float = 60.0) -> dict:
+    def start(self, timeout: float = 90.0, on_status=None) -> dict:
         if _port_open(self.socks_port):
             return {**self.status(), "note": "already listening (not started by us)"}
         binary = find_tor(self.project_root, self.data_dir)
@@ -130,18 +130,36 @@ class TorManager:
         for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
             env[var] = lib_dir + (os.pathsep + env[var] if env.get(var) else "")
         try:
+            # CREATE_NO_WINDOW: frozen GUI must not spawn a black
+            # blank Tor console (v0.4.0 laptop bug); output -> tor.log.
+            flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                     if os.name == "nt" else 0)
             self.process = subprocess.Popen(
                 [binary, "--SocksPort", f"{self.socks_port} IsolateSOCKSAuth",
                  "--DataDirectory", str(tor_data),
                  *tor_proxy_args(self.upstream_proxy),
                  "--Log", "notice stderr"],
-                stdout=log_file, stderr=log_file, env=env)
+                stdout=log_file, stderr=log_file,
+                stdin=subprocess.DEVNULL, env=env,
+                creationflags=flags)
         finally:
             log_file.close()
-        deadline = time.time() + timeout
+        started_at = time.time()
+        deadline = started_at + timeout
+        last_report = 0.0
         while time.time() < deadline:
             if _port_open(self.socks_port):
+                if on_status:
+                    on_status("Tor ready ✓")
                 return self.status()
+            elapsed = time.time() - started_at
+            if on_status and elapsed - last_report >= 2:
+                last_report = elapsed
+                boot = self._bootstrap_pct()
+                on_status(
+                    f"Starting Tor… {int(elapsed)}s"
+                    + (f", bootstrapped {boot}%" if boot is not None else "")
+                    + f" (timeout {int(timeout)}s; log: {self.log_path})")
             if self.process.poll() is not None:
                 code = self.process.returncode
                 self.process = None
@@ -151,8 +169,23 @@ class TorManager:
         # Timed out: never leave an orphan tor behind.
         self.stop()
         raise RuntimeError(
-            "tor did not open its SOCKS port in time; check network/firewall. "
+            f"Tor did not start within {int(timeout)}s; check "
+            "network/firewall/antivirus. "
             f"Log tail:\n{self._log_tail()}")
+
+    def _bootstrap_pct(self) -> int | None:
+        try:
+            text = self.log_path.read_text(errors="replace")
+        except OSError:
+            return None
+        pct = None
+        for line in text.splitlines():
+            if "Bootstrapped " in line and "%" in line:
+                try:
+                    pct = int(line.split("Bootstrapped ")[1].split("%")[0])
+                except (ValueError, IndexError):
+                    pass
+        return pct
 
     def _log_tail(self, lines: int = 20) -> str:
         try:

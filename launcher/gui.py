@@ -413,19 +413,45 @@ def run_gui(store: ProfileStore) -> int:
         root.after(20000, _watchdog)
         _launch_log(f"{name}: starting {binary} (mode={mode})")
         _set_launch_enabled(False)
+        # Visible launch progress dialog (v0.4.0: tiny status text +
+        # black Tor terminal, no progress/timeout/error visible).
+        dlg = tk.Toplevel(root)
+        dlg.title(f"Launching {name}")
+        dlg.geometry("520x150")
+        dlg.transient(root)
+        dlg_label = ttk.Label(dlg, text=f"Launching {name}…",
+                              font=("Segoe UI", 11, "bold"),
+                              wraplength=480, justify="left")
+        dlg_label.pack(fill="x", padx=16, pady=(16, 8))
+        dlg_bar = ttk.Progressbar(dlg, mode="indeterminate", maximum=100)
+        dlg_bar.pack(fill="x", padx=16)
+        dlg_bar.start(12)
+        ttk.Label(dlg, text="Tor first circuit can take up to ~90s. "
+                            "This dialog closes when the browser "
+                            "window opens, or shows the error.",
+                  style="Muted.TLabel", wraplength=480).pack(
+                      fill="x", padx=16, pady=8)
+        def _dlg_status(msg):
+            root.after(0, lambda: (status.set(msg),
+                                   dlg_label.configure(text=msg)))
+        def _dlg_close():
+            root.after(0, lambda: (dlg_bar.stop(), dlg.destroy()))
         def started(p):
             started_flag["done"] = True
             hib.register(name, p.pid)
+            _dlg_close()
             root.after(0, lambda: (status.set(f"{name} running ✓"),
                                    root.title("Dost — profile dashboard"),
                                    _set_launch_enabled(True)))
             _launch_log(f"{name}: running (pid {p.pid})")
         def work():
             try:
-                store.launch(name, extra_args=extra_args, on_started=started)
+                store.launch(name, extra_args=extra_args,
+                             on_started=started, on_status=_dlg_status)
                 root.after(0, lambda: status.set(f"{name} closed"))
                 _launch_log(f"{name}: closed")
             except Exception as exc:
+                _dlg_close()
                 _launch_log(f"{name}: FAILED: {exc}")
                 started_flag["done"] = True
                 root.after(0, lambda: (

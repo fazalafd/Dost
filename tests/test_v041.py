@@ -26,3 +26,14 @@ class CancelTests(unittest.TestCase):
         self.assertIn("Another Dost window may be running", src)
 if __name__ == "__main__":
     unittest.main()
+
+class TorLaunchTests(unittest.TestCase):
+    def test_tor_no_console_and_bootstrap_parse(self):
+        src = (Path(__file__).parent.parent / "launcher" / "tor_manager.py").read_text()
+        self.assertIn("CREATE_NO_WINDOW", src)
+        self.assertIn("on_status", src)
+        from launcher.tor_manager import TorManager
+        with tempfile.TemporaryDirectory() as d:
+            tm = TorManager(Path(d))
+            tm.log_path.write_text("Bootstrapped 45% (loading)\nBootstrapped 80% (conn)\n")
+            self.assertEqual(tm._bootstrap_pct(), 80)

@@ -2,7 +2,8 @@
 
 Discovery order:
 1. $CAMOUCAT_PATH (or legacy $CAMOUFOX_PATH) (file, or dir to search)
-2. ./engine/camoucat/ inside this project (user-placed)
+2. ./engine/camoucat/ next to Dost.exe (full-bundle zip) or inside
+   this project (user-placed)
 3. pip `camoucat` cache: ~/.cache/camoucat (Linux), ~/Library/Caches/camoucat
    (macOS), %LOCALAPPDATA%\\camoufox (Windows) -- searched recursively for
    camoufox-bin / camoufox / camoufox.exe.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 from pathlib import Path
 
 _NAMES = ("camoucat-bin.exe", "camoucat.exe",
@@ -59,6 +61,18 @@ def dost_home() -> Path:
         return Path.cwd() / ".dost"
 
 
+def app_dir() -> Path | None:
+    """Directory containing Dost.exe in frozen (PyInstaller) builds.
+
+    The full-bundle zip ships engine/ + tor next to the exe; the
+    frozen project_root is sys._MEIPASS (a temp extraction dir), so
+    bundled components must be searched relative to the exe itself.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return None
+
+
 def cache_dirs() -> list[Path]:
     home = Path.home()
     system = platform.system()
@@ -89,9 +103,15 @@ def find_camoufox(project_root: Path | None = None,
     hit = _search((Path(home) if home else dost_home()) / "engine")
     if hit:
         return hit
+    roots = []
+    bundled = app_dir()
+    if bundled:
+        roots.append(bundled)
     if project_root:
-        hit = (_search(Path(project_root) / "engine" / "camoucat")
-               or _search(Path(project_root) / "engine" / "camoufox"))
+        roots.append(Path(project_root))
+    for root in roots:
+        hit = (_search(root / "engine" / "camoucat")
+               or _search(root / "engine" / "camoufox"))
         if hit:
             return hit
     for cache in cache_dirs():

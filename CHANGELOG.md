@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.8 - 2026-12-24
+
+Full-bundle Windows zip (`Dost-windows-full.zip`): Dost.exe +
+DostCLI.exe with the Camoucat engine (all OS font bundles), Tor
+Expert Bundle, enterprise policies and uBlock Origin pre-included
+next to the exe (`engine/camoucat/`, `engine/tor/`). Frozen builds
+now discover bundled components relative to Dost.exe itself
+(`launcher.engine.app_dir`), so first run needs no setup download.
+The slim `Dost-windows.zip` (first-run download) is still published.
+
 ## v0.3.7 - 2026-12-24
 
 Release current `main` as v0.3.7. No application-code changes relative to

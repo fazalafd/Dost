@@ -125,7 +125,7 @@ def _open_with_headers(url: str, headers: dict, opener=None):
 
 
 def download_with_resume(url: str, dest: Path, log=print, opener=None,
-                         progress=None) -> Path:
+                         progress=None, cancel=None) -> Path:
     """Download url to dest via a .part file with HTTP Range resume.
 
     If a .part from an interrupted download exists, request
@@ -169,6 +169,7 @@ def download_with_resume(url: str, dest: Path, log=print, opener=None,
                 progress(downloaded, total)
             with open(part, mode) as fh:
                 while True:
+                    _check_cancel(cancel)
                     chunk = response.read(256 * 1024)
                     if not chunk:
                         break
@@ -209,9 +210,10 @@ def download_with_resume(url: str, dest: Path, log=print, opener=None,
     return dest
 
 
-def _download(url: str, dest: Path, opener=None, progress=None) -> None:
+def _download(url: str, dest: Path, opener=None, progress=None,
+              cancel=None) -> None:
     download_with_resume(url, Path(dest), log=lambda *a: None,
-                         opener=opener, progress=progress)
+                         opener=opener, progress=progress, cancel=cancel)
 
 
 # --- Dost slim engine mirror ---------------------------------------------
@@ -229,6 +231,17 @@ def _download(url: str, dest: Path, opener=None, progress=None) -> None:
 MIRROR_BASE = "https://github.com/fazalafd/Dost/releases/download/mirror-latest"
 # Pre-v0.3.4 per-release mirror (unmodified upstream zip), compat fallback.
 LEGACY_MIRROR_BASE = "https://github.com/fazalafd/Dost/releases/latest/download"
+
+
+class SetupCancelled(RuntimeError):
+    """Setup download cancelled by the user (e.g. Import Engine
+    pressed while a download was running). .part is kept for resume;
+    never fall back to another download after a cancel."""
+
+
+def _check_cancel(cancel) -> None:
+    if cancel is not None and cancel.is_set():
+        raise SetupCancelled("setup download cancelled")
 
 
 class MirrorChecksumError(RuntimeError):
@@ -281,7 +294,7 @@ def verify_sha256_file(path: Path, sha_url: str, opener=None) -> None:
 
 
 def _mirror_fetch(filename: str, dest: Path, log=print, opener=None,
-                  base: str | None = None, progress=None) -> Path:
+                  base: str | None = None, progress=None, cancel=None) -> Path:
     """Download <mirror>/<filename> after fetching its .sha256 first
     (so a 404 platform fails fast, before a large download), resumably
     via .part + Range, then verify. Raises MirrorChecksumError on
@@ -295,7 +308,7 @@ def _mirror_fetch(filename: str, dest: Path, log=print, opener=None,
     for attempt in (0, 1):
         log(f"downloading {filename} from Dost engine mirror ...")
         download_with_resume(f"{base}/{filename}", dest, log=log,
-                             opener=opener, progress=progress)
+                             opener=opener, progress=progress, cancel=cancel)
         try:
             verify_sha256(dest, expected)
             break
@@ -318,7 +331,8 @@ def _mirror_fetch(filename: str, dest: Path, log=print, opener=None,
     return dest
 
 
-def download_tor(home: Path, log=print, opener=None, progress=None) -> Path:
+def download_tor(home: Path, log=print, opener=None, progress=None,
+                 cancel=None) -> Path:
     """Download + verify + extract Tor into <home>/tor-bundle. Returns
     the tor binary path. Idempotent: returns existing binary if present."""
     home = Path(home)
@@ -334,10 +348,10 @@ def download_tor(home: Path, log=print, opener=None, progress=None) -> Path:
         try:
             mirror_name = f"tor-{mirror_platform()}.tar.gz"
             _mirror_fetch(mirror_name, archive, log=log, opener=opener,
-                          base=base, progress=progress)
+                          base=base, progress=progress, cancel=cancel)
             mirror_error = None
             break
-        except MirrorChecksumError:
+        except (MirrorChecksumError, SetupCancelled):
             raise
         except Exception as exc:  # mirror unavailable: try next/upstream
             mirror_error = exc
@@ -346,7 +360,7 @@ def download_tor(home: Path, log=print, opener=None, progress=None) -> Path:
             "falling back to dist.torproject.org")
         log(f"downloading Tor Expert Bundle {TOR_VERSION} ({filename}) ...")
         _download(f"{TOR_BASE}/{filename}", archive, opener,
-                  progress=progress)
+                  progress=progress, cancel=cancel)
         log("fetching Tor Project sha256sums and verifying ...")
         sums_path = bundle_dir / "sha256sums-signed-build.txt"
         _download(f"{TOR_BASE}/sha256sums-signed-build.txt", sums_path, opener)
@@ -468,7 +482,7 @@ def _extract_engine_tar_xz(archive: Path, engine_dir: Path, log=print) -> Path:
 
 
 def download_engine(home: Path, log=print, opener=None,
-                    progress=None) -> Path:
+                    progress=None, cancel=None) -> Path:
     """Download the Camoucat release archive directly (no Python/pip
     needed -- the frozen Dost.exe path). Extracts to <home>/engine.
     Order: slim mirror-latest .tar.xz (stripped, resumable,
@@ -489,9 +503,9 @@ def download_engine(home: Path, log=print, opener=None,
         try:
             archive = _mirror_fetch(mirror_name, engine_dir / mirror_name,
                                     log=log, opener=opener, base=base,
-                                    progress=progress)
+                                    progress=progress, cancel=cancel)
             return extract(archive, engine_dir, log=log)
-        except MirrorChecksumError:
+        except (MirrorChecksumError, SetupCancelled):
             raise
         except Exception as exc:
             log(f"Dost mirror unavailable for {mirror_name} ({exc})")
@@ -506,8 +520,9 @@ def download_engine(home: Path, log=print, opener=None,
     asset = select_camoucat_asset(release)
     archive = engine_dir / asset["name"]
     log(f"downloading {asset['name']} (large, ~1.25 GB with fonts) ...")
+    _check_cancel(cancel)
     _download(asset["browser_download_url"], archive, opener,
-              progress=progress)
+              progress=progress, cancel=cancel)
     digest = asset.get("digest") or ""
     if digest.startswith("sha256:"):
         log("verifying SHA256 from GitHub release metadata ...")
@@ -566,7 +581,7 @@ def find_system_python(which=None) -> str | None:
 def ensure_engine(project_root: Path | None = None, log=print,
                   runner=None, frozen: bool | None = None,
                   which=None, home: Path | None = None, opener=None,
-                  downloader=None, progress=None) -> Path:
+                  downloader=None, progress=None, cancel=None) -> Path:
     """Return the Camoucat binary, fetching it first if missing.
 
     Frozen (PyInstaller Dost.exe): NO Python requirement -- download
@@ -587,12 +602,15 @@ def ensure_engine(project_root: Path | None = None, log=print,
         try:
             fetch = downloader or download_engine
             import inspect
-            if "progress" in inspect.signature(fetch).parameters:
-                return fetch(home, log=log, opener=opener,
-                             progress=progress)
-            return fetch(home, log=log, opener=opener)
-        except MirrorChecksumError:
-            raise  # refusal means refusal: never a second download
+            params = inspect.signature(fetch).parameters
+            kwargs = {}
+            if "progress" in params:
+                kwargs["progress"] = progress
+            if "cancel" in params:
+                kwargs["cancel"] = cancel
+            return fetch(home, log=log, opener=opener, **kwargs)
+        except (MirrorChecksumError, SetupCancelled):
+            raise  # refusal/cancel: never a second download
         except Exception as exc:
             # Partial extract may already contain a usable binary.
             binary = engine_mod.find_camoufox(project_root, home=home)
@@ -707,7 +725,7 @@ def firefox_asset(system: str | None = None,
 
 
 def download_firefox(home: Path, log=print, opener=None,
-                     progress=None, runner=None) -> Path:
+                     progress=None, runner=None, cancel=None) -> Path:
     """Download + checksum-verify Firefox ESR into <home>/engine-light.
     Windows: silent-install the official installer into that folder
     (portable, no admin, no registry profile). Linux: extract tar.xz."""
@@ -723,7 +741,7 @@ def download_firefox(home: Path, log=print, opener=None,
         "~90 MB) from archive.mozilla.org ...")
     download_with_resume(f"{FIREFOX_BASE}/{rel.replace(' ', '%20')}",
                          archive, log=log, opener=opener,
-                         progress=progress)
+                         progress=progress, cancel=cancel)
     log("verifying SHA256 against Mozilla SHA256SUMS ...")
     with _open_with_headers(f"{FIREFOX_BASE}/SHA256SUMS", {}, opener) as resp:
         sums = resp.read().decode(errors="replace")
@@ -826,7 +844,7 @@ def _extract_engine_zip_keep(archive: Path, engine_dir: Path, log=print):
 
 def run_setup(home: Path, project_root: Path, with_tor: bool = True,
               log=print, progress=None, edition: str | None = None,
-              import_path: Path | None = None) -> dict:
+              import_path: Path | None = None, cancel=None) -> dict:
     """progress(downloaded, total) forwarded to engine/Tor downloads
     for GUI progress bars (total 0 = unknown).
     edition: "light" (Firefox ESR ~90 MB, no fingerprint spoofing)
@@ -839,14 +857,22 @@ def run_setup(home: Path, project_root: Path, with_tor: bool = True,
     engine_mod.save_edition(home, edition)
     log(f"Setup: {engine_mod.EDITION_LABELS[edition]}")
     if import_path:
+        # Import wins: never download an engine the user supplied.
         binary = import_engine(home, Path(import_path), edition, log=log)
     elif edition == "light":
         binary = (engine_mod.find_firefox(project_root, home=home)
-                  or download_firefox(home, log=log, progress=progress))
+                  or download_firefox(home, log=log, progress=progress,
+                                      cancel=cancel))
     else:
-        log("Downloading engine ...")
-        binary = ensure_engine(project_root, log=log, home=home,
-                               progress=progress)
+        existing = engine_mod.find_camoufox(project_root, home=home)
+        if existing:
+            log(f"engine already present, not downloading: {existing}")
+            binary = existing
+        else:
+            log("Downloading engine ...")
+            binary = ensure_engine(project_root, log=log, home=home,
+                                   progress=progress, cancel=cancel)
+    _check_cancel(cancel)
     log("Installing policies (uBlock Origin) ...")
     policies = install_policies(project_root, binary, log=log)
     tor = None
@@ -855,7 +881,7 @@ def run_setup(home: Path, project_root: Path, with_tor: bool = True,
         existing = find_tor(project_root, home)
         log("Installing Tor ...")
         tor = Path(existing) if existing else download_tor(
-            home, log=log, progress=progress)
+            home, log=log, progress=progress, cancel=cancel)
     return {"engine": str(binary), "edition": edition,
             "policies": str(policies) if policies else None,
             "tor": str(tor) if tor else None}

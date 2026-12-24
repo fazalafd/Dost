@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.1 - 2026-12-24
+
+Real-laptop fixes for v0.4.0:
+- Launch feedback is now unmissable: prominent bold status banner
+  (the 3-second auto-refresh no longer overwrites it), window-title
+  change while launching, and a 20s watchdog message if no browser
+  window starts.
+- Import Engine now cancels any in-flight setup download first
+  (partial .part kept for resume); setup never downloads an engine
+  that is already present/imported. Pressing Setup during a
+  download explains instead of starting a second one.
+- Single-instance warning if another Dost window (e.g. old v0.3.8
+  still downloading) appears to be running.
+
 ## v0.4.0 (Version 4) - 2026-12-24
 
 Two editions, chosen at first-run setup (saved to ~/.dost/edition.txt,

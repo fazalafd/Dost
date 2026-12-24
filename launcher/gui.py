@@ -12,6 +12,7 @@ supervised browser runs, preserving the cleanup guarantees.
 """
 from __future__ import annotations
 
+import os
 import queue
 import threading
 
@@ -178,7 +179,9 @@ def run_gui(store: ProfileStore) -> int:
     apply_dark_theme(root, ttk)
     launch_threads: list[threading.Thread] = []
     hib = HibernationManager(store.home)
-    status = tk.StringVar(value="")
+    status = tk.StringVar(value="Ready. Select a profile and press Launch.")
+    counts = tk.StringVar(value="")
+    setup_state = {"thread": None, "cancel": None}
 
     header = ttk.Frame(root)
     header.pack(fill="x", padx=12, pady=(10, 2))
@@ -195,7 +198,14 @@ def run_gui(store: ProfileStore) -> int:
         tree.column(col, width=widths[col],
                     anchor="center" if col in ("status", "ram") else "w")
     tree.pack(fill="both", expand=True, padx=12, pady=8)
-    ttk.Label(root, textvariable=status, style="Muted.TLabel").pack(
+    # Prominent status banner: Launch/setup feedback must be
+    # unmissable (v0.4.0 bug: small muted label, overwritten by the
+    # 3-second auto-refresh, looked like Launch did nothing).
+    status_label = ttk.Label(root, textvariable=status,
+                             font=("Segoe UI", 11, "bold"),
+                             wraplength=940, justify="left")
+    status_label.pack(fill="x", padx=12, pady=(4, 0))
+    ttk.Label(root, textvariable=counts, style="Muted.TLabel").pack(
         fill="x", padx=12)
     # First-run setup download bar; hidden until setup runs.
     progress_bar = ttk.Progressbar(root, mode="indeterminate",
@@ -228,7 +238,7 @@ def run_gui(store: ProfileStore) -> int:
         if not tree.selection() and profiles:
             tree.selection_set(profiles[0].name)
         plain = store.has_plaintext_credentials()
-        status.set(f"{len(profiles)} profile(s) · {len(running)} running"
+        counts.set(f"{len(profiles)} profile(s) · {len(running)} running"
                    + (f" — WARNING: plaintext proxy credentials for "
                       f"{', '.join(plain)}; unlock vault to migrate"
                       if plain else ""))
@@ -391,12 +401,23 @@ def run_gui(store: ProfileStore) -> int:
             _launch_log(f"{name}: {msg}")
             messagebox.showerror("Launch — engine missing", msg)
             return
-        status.set(launch_status(name, mode) + f"  [{binary.name}]")
+        status.set(launch_status(name, mode) + f"  [{binary.name}]"
+                   " — starting, please wait…")
+        root.title(f"Dost — launching {name}…")
+        started_flag = {"done": False}
+        def _watchdog():
+            if not started_flag["done"]:
+                status.set(f"Launch {name}: still starting after 20s — "
+                           "check setup.log if no window appears.")
+                _launch_log(f"{name}: watchdog, no start in 20s")
+        root.after(20000, _watchdog)
         _launch_log(f"{name}: starting {binary} (mode={mode})")
         _set_launch_enabled(False)
         def started(p):
+            started_flag["done"] = True
             hib.register(name, p.pid)
-            root.after(0, lambda: (status.set(f"{name} running"),
+            root.after(0, lambda: (status.set(f"{name} running ✓"),
+                                   root.title("Dost — profile dashboard"),
                                    _set_launch_enabled(True)))
             _launch_log(f"{name}: running (pid {p.pid})")
         def work():
@@ -406,8 +427,10 @@ def run_gui(store: ProfileStore) -> int:
                 _launch_log(f"{name}: closed")
             except Exception as exc:
                 _launch_log(f"{name}: FAILED: {exc}")
+                started_flag["done"] = True
                 root.after(0, lambda: (
                     status.set(f"Launch {name} failed: {exc}"),
+                    root.title("Dost — profile dashboard"),
                     _set_launch_enabled(True),
                     messagebox.showerror(
                         "Launch failed",
@@ -649,7 +672,31 @@ def run_gui(store: ProfileStore) -> int:
         run_setup_gui(edition=edition, import_path=path)
 
     def run_setup_gui(edition=None, import_path=None) -> None:
-        from .setup import run_setup
+        from .setup import SetupCancelled, run_setup
+        running = setup_state["thread"]
+        if running is not None and running.is_alive():
+            if import_path:
+                # Import wins over an in-flight download (v0.4.0 bug:
+                # import said success while ~1 GB kept downloading).
+                status.set("Cancelling running download to import "
+                           "engine instead…")
+                setup_state["cancel"].set()
+                def _then_import():
+                    running.join()
+                    root.after(0, lambda: run_setup_gui(
+                        edition=edition, import_path=import_path))
+                threading.Thread(target=_then_import, daemon=True).start()
+            else:
+                status.set("Setup download already running — wait for "
+                           "it, or press Import Engine to cancel it "
+                           "and use a local zip/folder.")
+                messagebox.showinfo(
+                    "Setup already running",
+                    "A setup download is already running in this "
+                    "window. Wait for it to finish, or press Import "
+                    "Engine to cancel it and import a local "
+                    "zip/folder instead.")
+            return
         edition = edition or choose_edition()
         if edition is None:
             status.set("Setup postponed — press Setup when ready.")
@@ -662,14 +709,19 @@ def run_gui(store: ProfileStore) -> int:
         progress_bar.configure(mode="indeterminate")
         progress_bar.start(12)
 
+        cancel_event = threading.Event()
+        setup_state["cancel"] = cancel_event
         def work():
             try:
                 result = run_setup(
                     store.home, store.project_root, edition=edition,
-                    import_path=import_path,
+                    import_path=import_path, cancel=cancel_event,
                     log=lambda msg: events.put(("log", str(msg))),
                     progress=lambda done, total: events.put(
                         ("progress", done, total)))
+            except SetupCancelled:
+                events.put(("cancelled", ""))
+                return
             except Exception as exc:
                 events.put(("error", str(exc)))
                 return
@@ -702,6 +754,12 @@ def run_gui(store: ProfileStore) -> int:
                         messagebox.showinfo("Setup complete", event[1])
                         refresh()
                         finished = True
+                    elif event[0] == "cancelled":
+                        progress_bar.stop()
+                        progress_bar.pack_forget()
+                        status.set("Setup download cancelled "
+                                   "(partial file kept for resume).")
+                        finished = True
                     elif event[0] == "error":
                         progress_bar.stop()
                         progress_bar.pack_forget()
@@ -716,7 +774,9 @@ def run_gui(store: ProfileStore) -> int:
             if not finished:
                 root.after(100, poll)
 
-        threading.Thread(target=work, daemon=True).start()
+        thread = threading.Thread(target=work, daemon=True)
+        setup_state["thread"] = thread
+        thread.start()
         root.after(100, poll)
 
     def on_close() -> None:
@@ -728,6 +788,10 @@ def run_gui(store: ProfileStore) -> int:
                 "(Tor/proxy cleanup runs when it exits). Close the browser "
                 "first, then close Dost.")
             return
+        try:
+            (store.home / "gui.lock").unlink(missing_ok=True)
+        except Exception:
+            pass
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
@@ -758,6 +822,35 @@ def run_gui(store: ProfileStore) -> int:
             if label in ("▶ Launch", "🔥 Burner"):
                 launch_btns.append(btn)
 
+    # Single-instance check: an old Dost window (e.g. v0.3.8) left
+    # open can keep downloading in the background while a new
+    # version imports — warn clearly instead of silently doubling.
+    lock_path = store.home / "gui.lock"
+    try:
+        store.home.mkdir(parents=True, exist_ok=True)
+        old_pid = int(lock_path.read_text().strip()) \
+            if lock_path.exists() else None
+    except Exception:
+        old_pid = None
+    if old_pid and old_pid != os.getpid():
+        alive = True
+        try:
+            os.kill(old_pid, 0)
+        except Exception:
+            alive = False
+        if alive:
+            messagebox.showwarning(
+                "Another Dost window may be running",
+                f"Another Dost window (pid {old_pid}) appears to be "
+                "running. If it is an old version still downloading, "
+                "close it first — two Dost windows can download the "
+                "engine twice. Then use this window.")
+            status.set("Warning: another Dost window may be running "
+                       "— close old Dost windows first.")
+    try:
+        lock_path.write_text(str(os.getpid()))
+    except Exception:
+        pass
     refresh()
     root.after(3000, refresh_loop)
     if not engine_mod.find_browser(store.project_root, home=store.home):

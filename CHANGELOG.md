@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.3.9 - 2026-12-24
+
+Two editions, chosen at first-run setup (saved to ~/.dost/edition.txt,
+CLI: `setup --edition light|full`):
+- **Light version**: Firefox ESR 153.9.0 (~90 MB, SHA256-verified
+  against Mozilla SHA256SUMS, silent portable install into
+  ~/.dost/engine-light). Profiles/proxy/Tor/uBlock work; NO
+  fingerprint spoofing.
+- **Full version**: Camoucat anti-detect as before (~1 GB).
+
+Double-download bug fixed: a failed mirror download no longer
+silently starts a second ~1.4 GB pip fetch. Downloads verify
+downloaded==total (short reads keep .part for resume), checksum
+mismatch retries the mirror once fresh and keeps the bad archive
+as .bad, the binary is re-checked before any fallback, setup
+errors go to ~/.dost/setup.log and a dialog, and Windows
+extraction uses long-path (\\?\\) prefixes. Engine detection
+checks the setup-extracted dir, bundled engine/ and the pip-fetch
+cache, so an already-downloaded engine is not asked for again.
+
 ## v0.3.8 - 2026-12-24
 
 Full-bundle Windows zip (`Dost-windows-full.zip`): Dost.exe +

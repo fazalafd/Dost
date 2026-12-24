@@ -23,7 +23,7 @@ def cmd_setup(args) -> int:
     from .setup import run_setup
     store = _store(args)
     result = run_setup(store.home, store.project_root,
-                       with_tor=not args.no_tor)
+                       with_tor=not args.no_tor, edition=args.edition)
     print(json.dumps(result, indent=2))
     return 0
 
@@ -235,11 +235,15 @@ def cmd_tor(args) -> int:
 
 def cmd_doctor(args) -> int:
     store = _store(args)
-    binary = engine_mod.find_camoufox(store.project_root, home=store.home)
+    edition = engine_mod.get_edition(store.home, store.project_root)
+    binary = engine_mod.find_browser(store.project_root, home=store.home,
+                                     edition=edition)
     tor = TorManager(store.home, project_root=store.project_root)
     checks = {
         "version": __version__,
         "data_home": str(store.home),
+        "edition": edition,
+        "browser_binary": str(binary) if binary else None,
         "camoufox_binary": str(binary) if binary else None,
         "tor": tor.status(),
         "profiles": [p.name for p in store.list()],
@@ -287,6 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init").set_defaults(func=cmd_init)
     setup = sub.add_parser("setup", help="fetch engine + policies + tor")
     setup.add_argument("--no-tor", action="store_true")
+    setup.add_argument("--edition", choices=["light", "full"],
+                       help="light = Firefox ESR (~90 MB, no fingerprint "
+                            "spoofing); full = Camoucat anti-detect (~1 GB)")
     setup.set_defaults(func=cmd_setup)
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
     sub.add_parser("gui").set_defaults(func=cmd_gui)

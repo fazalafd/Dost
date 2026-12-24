@@ -125,8 +125,10 @@ class EngineMirrorTests(unittest.TestCase):
                     Path(tmp), log=lambda *a: None, opener=opener)
             # No upstream API call after a checksum mismatch.
             self.assertFalse(any("api.github.com" in u for u in seen))
-            # Corrupt archive removed, nothing extracted.
-            self.assertFalse(list((Path(tmp) / "engine").glob("camoucat-*")))
+            # v0.3.9: bad archive kept as .bad after one fresh mirror
+            # retry, nothing extracted, no second-source download.
+            kept = list((Path(tmp) / "engine").glob("camoucat-*"))
+            self.assertTrue(kept and all(k.suffix == ".bad" for k in kept))
 
 
 class TorMirrorTests(unittest.TestCase):

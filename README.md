@@ -11,7 +11,7 @@ policy, vertical tabs, and a lightweight stdlib-only Python launcher.
 No Playwright, no automation server: the launcher execs the browser binary
 directly with `--profile` and a `CAMOU_CONFIG` environment.
 
-> **Status: v0.3.8, unaudited.** This is a launcher and configuration layer,
+> **Status: v0.3.9, unaudited.** This is a launcher and configuration layer,
 > not a new browser engine and not a security product. Read
 > [Limitations](#limitations-read-this) before trusting it with anything
 > sensitive. For high-risk anonymity, use **Tor Browser** — it is safer
@@ -56,8 +56,14 @@ Requirements: Python 3.10+ (or the release .exe on Windows). One command
 fetches everything from official sources:
 
 ```bash
-python3 -m launcher setup
+python3 -m launcher setup --edition light   # Light version: Firefox ESR ~90 MB
+python3 -m launcher setup --edition full    # Full version: Camoucat anti-detect ~1 GB
 ```
+
+**Light vs Full:** Light runs plain Firefox ESR -- profiles, proxy,
+Tor and uBlock work, but there is no fingerprint spoofing. Full runs
+Camoucat with per-profile fingerprint identity. The GUI asks on
+first run; the choice is saved in `~/.dost/edition.txt`.
 
 That downloads the Camoucat engine directly (no Python needed for
 Dost.exe; from source it pip-installs `camoucat[geoip]` into a venv).

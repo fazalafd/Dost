@@ -76,6 +76,9 @@ def verify_unlock(store: ProfileStore, passphrase: str) -> list[str]:
 def setup_summary(result: dict) -> str:
     """Human summary of run_setup result (never a raw dict popup)."""
     lines = ["Setup complete.", ""]
+    edition = result.get("edition")
+    if edition:
+        lines.append(f"Edition: {edition.capitalize()} version")
     lines.append(f"Engine: {result.get('engine') or 'not installed'}")
     lines.append(f"Policies (uBlock Origin): "
                  f"{'installed' if result.get('policies') else 'skipped'}")
@@ -558,9 +561,32 @@ def run_gui(store: ProfileStore) -> int:
         ttk.Button(row, text="Remove selected", command=remove_rule).pack(side="left", padx=3)
         ttk.Button(row, text="Set as default", command=set_default).pack(side="left", padx=3)
 
+    def choose_edition() -> str | None:
+        """First-run Light vs Full choice. Yes=Light, No=Full,
+        Cancel=not now. Saved choice is reused without asking."""
+        saved = engine_mod.get_edition(store.home, store.project_root)
+        if saved:
+            return saved
+        answer = messagebox.askyesnocancel(
+            "Dost setup — choose version",
+            "Which Dost version do you want?\n\n"
+            "YES = Light version: Firefox ESR, ~90 MB download. "
+            "Profiles, proxy, Tor and uBlock work; no fingerprint "
+            "spoofing.\n\n"
+            "NO = Full version: Camoucat anti-detect, ~1 GB download. "
+            "Per-profile fingerprint identity.\n\n"
+            "CANCEL = decide later.")
+        if answer is None:
+            return None
+        return "light" if answer else "full"
+
     def run_setup_gui() -> None:
         from .setup import run_setup
-        status.set("Setup starting (engine download is large)…")
+        edition = choose_edition()
+        if edition is None:
+            status.set("Setup postponed — press Setup when ready.")
+            return
+        status.set(f"Setup starting: {edition.capitalize()} version…")
         # Worker thread -> queue -> Tk-thread polling (Tk is not
         # thread-safe; never touch widgets from the worker).
         events: queue.Queue = queue.Queue()
@@ -571,7 +597,7 @@ def run_gui(store: ProfileStore) -> int:
         def work():
             try:
                 result = run_setup(
-                    store.home, store.project_root,
+                    store.home, store.project_root, edition=edition,
                     log=lambda msg: events.put(("log", str(msg))),
                     progress=lambda done, total: events.put(
                         ("progress", done, total)))
@@ -611,7 +637,10 @@ def run_gui(store: ProfileStore) -> int:
                         progress_bar.stop()
                         progress_bar.pack_forget()
                         status.set("Setup failed.")
-                        messagebox.showerror("Setup failed", event[1])
+                        messagebox.showerror(
+                            "Setup failed",
+                            event[1] + "\n\nDetails: " +
+                            str(store.home / "setup.log"))
                         finished = True
             except queue.Empty:
                 pass
@@ -657,11 +686,17 @@ def run_gui(store: ProfileStore) -> int:
 
     refresh()
     root.after(3000, refresh_loop)
-    if not engine_mod.find_camoufox(store.project_root, home=store.home):
+    if not engine_mod.find_browser(store.project_root, home=store.home):
+        # find_browser checks setup-extracted engine, bundled engine
+        # and the pip-fetch cache (%LOCALAPPDATA%\camoucat on
+        # Windows), so an already-downloaded engine is not asked
+        # for again. Partial downloads resume via .part.
         if messagebox.askyesno(
                 "Dost setup",
-                "Camoucat engine not found. Download it now "
-                "(engine + policies + Tor, checksum-verified)?"):
+                "Browser engine not found. Set up now? You will "
+                "choose Light version (Firefox ESR, ~90 MB) or Full "
+                "version (Camoucat anti-detect, ~1 GB). Policies + "
+                "Tor included, checksum-verified."):
             run_setup_gui()
     root.mainloop()
     for thread in launch_threads:

@@ -661,7 +661,9 @@ class ProfileStore:
             raise ValueError(
                 f"detach not supported for {profile.proxy_mode} proxy "
                 "(tor/forwarder must stay alive under launcher supervision)")
-        binary = engine_mod.find_camoufox(self.project_root, home=self.home)
+        edition = engine_mod.get_edition(self.home, self.project_root)
+        binary = engine_mod.find_browser(self.project_root, home=self.home,
+                                         edition=edition)
         if not binary and os.environ.get("DOST_AUTO_SETUP", "1") != "0":
             # First launch: COMPLETE setup (engine + uBlock policies
             # + Tor for tor/chained profiles), not engine only.
@@ -708,7 +710,10 @@ class ProfileStore:
                         self._save_index(index)
                 else:
                     self._apply_geoip(profile, config, forwarder.port)
-            env = {**os.environ, **camou_config_env(config)}
+            # Light (Firefox ESR) has no fingerprint spoofing: the
+            # Camoucat config env is Full-edition only.
+            env = ({**os.environ, **camou_config_env(config)}
+                   if edition != "light" else dict(os.environ))
             cmd = [str(binary), "--profile", str(browser_dir),
                    "--no-remote", *(extra_args or [])]
             # New session/process group on POSIX so hibernation can

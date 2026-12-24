@@ -47,6 +47,26 @@ from . import engine as engine_mod
 
 # Pinned Tor Browser / Expert Bundle release (stable, verified current
 # on dist.torproject.org Dec 2026). Bump deliberately, not automatically.
+def setup_log(home: Path, log=print):
+    """Tee setup messages to <home>/setup.log (v0.3.9: setup errors
+    used to flash in the GUI status bar and vanish -- the 1 GB +
+    1.4 GB double download left no trace). Best-effort: logging
+    failures never break setup."""
+    try:
+        home = Path(home); home.mkdir(parents=True, exist_ok=True)
+        fh = open(home / "setup.log", "a", encoding="utf-8", errors="replace")
+    except OSError:
+        return log
+    def tee(*args):
+        msg = " ".join(str(a) for a in args)
+        try:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n"); fh.flush()
+        except OSError:
+            pass
+        log(msg)
+    return tee
+
+
 TOR_VERSION = "16.0.4"
 TOR_BASE = f"https://dist.torproject.org/torbrowser/{TOR_VERSION}"
 
@@ -167,6 +187,14 @@ def download_with_resume(url: str, dest: Path, log=print, opener=None,
                                 f"{total // (1024 * 1024)} MB)")
             if progress:
                 progress(downloaded, total or downloaded)
+            if total > 0 and downloaded != total:
+                # Short/over read: keep .part so the next attempt
+                # resumes instead of producing a corrupt archive
+                # that only fails later at checksum (v0.3.9 fix).
+                raise RuntimeError(
+                    f"incomplete download of {dest.name}: got "
+                    f"{downloaded} of {total} bytes; partial file kept "
+                    f"at {part.name} -- run setup again to resume")
         break
     for attempt in range(5):
         try:
@@ -262,15 +290,28 @@ def _mirror_fetch(filename: str, dest: Path, log=print, opener=None,
     base = (base or mirror_base()).rstrip("/")
     with _open_with_headers(f"{base}/{filename}.sha256", {}, opener) as resp:
         expected = parse_sha256_file(resp.read().decode(errors="replace"))
-    log(f"downloading {filename} from Dost engine mirror ...")
-    download_with_resume(f"{base}/{filename}", dest, log=log,
-                         opener=opener, progress=progress)
-    try:
-        verify_sha256(dest, expected)
-    except RuntimeError as exc:
-        dest.unlink(missing_ok=True)
-        Path(str(dest) + ".part").unlink(missing_ok=True)
-        raise MirrorChecksumError(str(exc)) from exc
+    for attempt in (0, 1):
+        log(f"downloading {filename} from Dost engine mirror ...")
+        download_with_resume(f"{base}/{filename}", dest, log=log,
+                             opener=opener, progress=progress)
+        try:
+            verify_sha256(dest, expected)
+            break
+        except RuntimeError as exc:
+            # Keep the bad archive as .bad (never silently delete
+            # ~1 GB of progress) and retry the mirror once fresh.
+            bad = Path(str(dest) + ".bad")
+            try:
+                dest.replace(bad)
+            except OSError:
+                pass
+            if attempt == 1:
+                raise MirrorChecksumError(
+                    f"{exc} (kept as {bad.name}; NOT falling back to "
+                    "another download -- check connection/disk and "
+                    "run setup again)") from exc
+            log("mirror SHA256 mismatch; retrying mirror once fresh "
+                f"(bad archive kept as {bad.name})")
     log("mirror SHA256 verified")
     return dest
 
@@ -328,8 +369,15 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
     (< 3.10.12 / < 3.11.4) where extractall(filter=) raises TypeError.
     The fallback validates every member path stays inside dest and
     rejects links/devices, so it never extracts blindly."""
+    extract_dest = dest
+    if os.name == "nt":
+        # \\?\ prefix lifts the 260-char MAX_PATH limit that made
+        # deep font paths fail extraction on Windows.
+        resolved = str(Path(dest).resolve())
+        if not resolved.startswith("\\\\?\\"):
+            extract_dest = Path("\\\\?\\" + resolved)
     try:
-        tar.extractall(dest, filter="data")  # no path traversal
+        tar.extractall(extract_dest, filter="data")  # no path traversal
         return
     except TypeError:
         pass
@@ -340,7 +388,7 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
             raise RuntimeError(f"unsafe path in archive: {member.name!r}")
         if member.islnk() or member.issym() or member.isdev():
             raise RuntimeError(f"unsafe link/device in archive: {member.name!r}")
-    tar.extractall(dest)
+    tar.extractall(extract_dest)
 
 
 # Camoucat (formerly Camoufox) release assets, verified Dec 2026:
@@ -402,7 +450,12 @@ def _extract_engine_zip(archive: Path, engine_dir: Path, log=print) -> Path:
             target = (dest / member.filename).resolve()
             if dest != target and dest not in target.parents:
                 raise RuntimeError(f"unsafe path in archive: {member.filename!r}")
-        zf.extractall(engine_dir)
+        extract_dir = engine_dir
+        if os.name == "nt":
+            resolved = str(engine_dir.resolve())
+            if not resolved.startswith("\\\\?\\"):
+                extract_dir = Path("\\\\?\\" + resolved)
+        zf.extractall(extract_dir)
     return _finish_engine_extract(archive, engine_dir, log)
 
 
@@ -536,8 +589,29 @@ def ensure_engine(project_root: Path | None = None, log=print,
                 return fetch(home, log=log, opener=opener,
                              progress=progress)
             return fetch(home, log=log, opener=opener)
+        except MirrorChecksumError:
+            raise  # refusal means refusal: never a second download
         except Exception as exc:
-            log(f"direct engine download failed ({exc}); trying system Python")
+            # Partial extract may already contain a usable binary.
+            binary = engine_mod.find_camoufox(project_root, home=home)
+            if binary:
+                log(f"engine found after download error: {binary}")
+                return binary
+            engine_dir = home / "engine"
+            started = engine_dir.is_dir() and any(
+                p.is_file() and p.stat().st_size > 0
+                for p in engine_dir.iterdir())
+            if started:
+                # A large download already happened; silently
+                # starting another ~1.4 GB pip fetch is exactly
+                # the v0.3.8 double-download bug. Stop and say so.
+                raise RuntimeError(
+                    f"engine download failed ({exc}). Partial files "
+                    f"kept in {engine_dir}; run setup again to resume "
+                    f"-- see {home / 'setup.log'}. Not starting a "
+                    "second download automatically.") from exc
+            log(f"direct engine download could not start ({exc}); "
+                "trying system Python")
         python = find_system_python(which)
         if not python:
             raise RuntimeError(
@@ -600,15 +674,102 @@ def install_policies(project_root: Path, binary: Path | None = None,
     return dest
 
 
+# --- Light edition: Firefox ESR -------------------------------------------
+# Pinned ESR (verified current 2026-12-24, supported to Sep 2027).
+# ~90 MB installer vs ~1 GB Camoucat: profiles/proxy/Tor/uBlock all
+# work, but there is NO fingerprint spoofing in Light -- sites see a
+# normal Firefox. SHA256 verified against Mozilla's SHA256SUMS.
+FIREFOX_ESR_VERSION = "153.9.0esr"
+FIREFOX_BASE = ("https://archive.mozilla.org/pub/firefox/releases/"
+                f"{FIREFOX_ESR_VERSION}")
+
+
+def firefox_asset(system: str | None = None,
+                  machine: str | None = None) -> tuple[str, str]:
+    """(SHA256SUMS relative path, kind) for this platform."""
+    system = (system or platform.system()).lower()
+    machine = (machine or platform.machine()).lower()
+    if system == "windows" and machine in ("amd64", "x86_64"):
+        return (f"win64/en-US/Firefox Setup {FIREFOX_ESR_VERSION}.exe",
+                "installer")
+    if system == "linux" and machine in ("x86_64", "amd64"):
+        return (f"linux-x86_64/en-US/firefox-{FIREFOX_ESR_VERSION}.tar.xz",
+                "tar.xz")
+    if system == "linux" and machine in ("aarch64", "arm64"):
+        return (f"linux-aarch64/en-US/firefox-{FIREFOX_ESR_VERSION}.tar.xz",
+                "tar.xz")
+    raise RuntimeError(
+        f"no Firefox ESR Light build wired for {system}/{machine}; "
+        "install Firefox manually and set DOST_FIREFOX_PATH, or use "
+        "the Full version")
+
+
+def download_firefox(home: Path, log=print, opener=None,
+                     progress=None, runner=None) -> Path:
+    """Download + checksum-verify Firefox ESR into <home>/engine-light.
+    Windows: silent-install the official installer into that folder
+    (portable, no admin, no registry profile). Linux: extract tar.xz."""
+    home = Path(home)
+    existing = engine_mod._search_firefox(home / "engine-light")
+    if existing:
+        return existing
+    rel, kind = firefox_asset()
+    dest_dir = home / "engine-light"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    archive = dest_dir / Path(rel).name
+    log(f"downloading Firefox ESR {FIREFOX_ESR_VERSION} (Light version, "
+        "~90 MB) from archive.mozilla.org ...")
+    download_with_resume(f"{FIREFOX_BASE}/{rel.replace(' ', '%20')}",
+                         archive, log=log, opener=opener,
+                         progress=progress)
+    log("verifying SHA256 against Mozilla SHA256SUMS ...")
+    with _open_with_headers(f"{FIREFOX_BASE}/SHA256SUMS", {}, opener) as resp:
+        sums = resp.read().decode(errors="replace")
+    expected = parse_sha256sums(sums, rel)
+    verify_sha256(archive, expected)
+    log("checksum OK")
+    if kind == "installer":
+        target = dest_dir / "firefox"
+        log(f"installing Firefox ESR silently into {target} ...")
+        run = runner or (lambda cmd: subprocess.run(cmd).returncode)
+        # NSIS silent install; /D must be last and unquoted.
+        if run([str(archive), "/S", f"/D={target}"]) != 0:
+            raise RuntimeError("Firefox ESR silent install failed; "
+                               f"installer kept at {archive}")
+    else:
+        log("extracting Firefox ESR ...")
+        safe_extract_tar_xz(archive, dest_dir)
+    archive.unlink(missing_ok=True)
+    binary = engine_mod._search_firefox(dest_dir)
+    if not binary:
+        raise RuntimeError("Firefox ESR installed but firefox binary "
+                           "not found inside engine-light")
+    if binary.suffix != ".exe":
+        binary.chmod(binary.stat().st_mode | 0o111)
+    log(f"Light version ready: {binary}")
+    return binary
+
+
 def run_setup(home: Path, project_root: Path, with_tor: bool = True,
-              log=print, progress=None) -> dict:
+              log=print, progress=None, edition: str | None = None) -> dict:
     """progress(downloaded, total) forwarded to engine/Tor downloads
-    for GUI progress bars (total 0 = unknown)."""
+    for GUI progress bars (total 0 = unknown).
+    edition: "light" (Firefox ESR ~90 MB, no fingerprint spoofing)
+    or "full" (Camoucat anti-detect ~1 GB). Default: saved choice,
+    else "full" for pre-v0.3.9 behaviour; the GUI asks first-run."""
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
-    log("Downloading engine ...")
-    binary = ensure_engine(project_root, log=log, home=home,
-                           progress=progress)
+    log = setup_log(home, log)
+    edition = edition or engine_mod.get_edition(home, project_root) or "full"
+    engine_mod.save_edition(home, edition)
+    log(f"Setup: {engine_mod.EDITION_LABELS[edition]}")
+    if edition == "light":
+        binary = (engine_mod.find_firefox(project_root, home=home)
+                  or download_firefox(home, log=log, progress=progress))
+    else:
+        log("Downloading engine ...")
+        binary = ensure_engine(project_root, log=log, home=home,
+                               progress=progress)
     log("Installing policies (uBlock Origin) ...")
     policies = install_policies(project_root, binary, log=log)
     tor = None
@@ -618,5 +779,6 @@ def run_setup(home: Path, project_root: Path, with_tor: bool = True,
         log("Installing Tor ...")
         tor = Path(existing) if existing else download_tor(
             home, log=log, progress=progress)
-    return {"engine": str(binary), "policies": str(policies) if policies else None,
+    return {"engine": str(binary), "edition": edition,
+            "policies": str(policies) if policies else None,
             "tor": str(tor) if tor else None}

@@ -127,7 +127,7 @@ class FrozenSetupTests(unittest.TestCase):
         cmds = []
         fake_binary = Path("/tmp/camoufox-bin")
         with mock.patch.object(setup_mod.engine_mod, "find_camoufox",
-                               side_effect=[None, fake_binary]):
+                               side_effect=[None, None, fake_binary]):
             def boom(home, log=None, opener=None):
                 raise RuntimeError("no network in tests")
             result = setup_mod.ensure_engine(

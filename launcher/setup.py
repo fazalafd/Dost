@@ -52,15 +52,17 @@ def setup_log(home: Path, log=print):
     used to flash in the GUI status bar and vanish -- the 1 GB +
     1.4 GB double download left no trace). Best-effort: logging
     failures never break setup."""
+    home = Path(home)
     try:
-        home = Path(home); home.mkdir(parents=True, exist_ok=True)
-        fh = open(home / "setup.log", "a", encoding="utf-8", errors="replace")
+        home.mkdir(parents=True, exist_ok=True)
     except OSError:
         return log
     def tee(*args):
         msg = " ".join(str(a) for a in args)
-        try:
-            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n"); fh.flush()
+        try:  # open per write: no persistent handle (Windows locks)
+            with open(home / "setup.log", "a", encoding="utf-8",
+                      errors="replace") as fh:
+                fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
         except OSError:
             pass
         log(msg)

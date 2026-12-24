@@ -143,7 +143,8 @@ def _search_firefox(root: Path) -> Path | None:
 
 
 def find_firefox(project_root: Path | None = None,
-                 home: Path | None = None) -> Path | None:
+                 home: Path | None = None,
+                 system: bool = True) -> Path | None:
     """Light-edition browser: $DOST_FIREFOX_PATH, setup-extracted
     <home>/engine-light, bundled engine/firefox next to the exe,
     then a system Firefox on PATH / standard install dirs."""
@@ -160,6 +161,8 @@ def find_firefox(project_root: Path | None = None,
         hit = _search_firefox(root / "engine" / "firefox")
         if hit:
             return hit
+    if not system:
+        return None
     import shutil
     found = shutil.which("firefox")
     if found:
@@ -185,8 +188,11 @@ def find_browser(project_root: Path | None = None,
         return find_firefox(project_root, home=home)
     if edition == "full":
         return find_camoufox(project_root, home=home)
+    # Unchosen edition: an already-installed Dost engine only --
+    # never silently adopt a system Firefox (that is Light's job,
+    # chosen explicitly).
     return (find_camoufox(project_root, home=home)
-            or find_firefox(project_root, home=home))
+            or find_firefox(project_root, home=home, system=False))
 
 
 def find_camoufox(project_root: Path | None = None,

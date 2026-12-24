@@ -23,7 +23,8 @@ def cmd_setup(args) -> int:
     from .setup import run_setup
     store = _store(args)
     result = run_setup(store.home, store.project_root,
-                       with_tor=not args.no_tor, edition=args.edition)
+                       with_tor=not args.no_tor, edition=args.edition,
+                       import_path=Path(args.import_path) if args.import_path else None)
     print(json.dumps(result, indent=2))
     return 0
 
@@ -294,6 +295,10 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--edition", choices=["light", "full"],
                        help="light = Firefox ESR (~90 MB, no fingerprint "
                             "spoofing); full = Camoucat anti-detect (~1 GB)")
+    setup.add_argument("--import", dest="import_path", metavar="PATH",
+                       help="import engine from a local Camoucat .zip / "
+                            "mirror .tar.xz / extracted folder instead "
+                            "of downloading")
     setup.set_defaults(func=cmd_setup)
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
     sub.add_parser("gui").set_defaults(func=cmd_gui)

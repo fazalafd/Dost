@@ -20,6 +20,13 @@ extraction uses long-path (\\?\\) prefixes. Engine detection
 checks the setup-extracted dir, bundled engine/ and the pip-fetch
 cache, so an already-downloaded engine is not asked for again.
 
+Also: **Import Engine** (GUI button / `setup --import PATH`) installs
+a locally-downloaded Camoucat zip, mirror .tar.xz, Firefox
+installer, extracted folder or binary without re-downloading, and
+Launch now gives immediate feedback (checking engine / engine
+missing / starting / running / failed with reason), disables the
+Launch button while starting, and logs launch errors to setup.log.
+
 ## v0.3.8 - 2026-12-24
 
 Full-bundle Windows zip (`Dost-windows-full.zip`): Dost.exe +

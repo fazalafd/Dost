@@ -110,3 +110,26 @@ class DoubleDownloadFixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImportEngineTests(unittest.TestCase):
+    def test_import_zip_and_folder(self):
+        import zipfile as zf_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            archive = Path(tmp) / "camoucat-159.0-beta.48-win.x86_64.zip"
+            with zf_mod.ZipFile(archive, "w") as zf:
+                zf.writestr("camoucat/camoucat.exe", b"MZ")
+            binary = setup_mod.import_engine(home, archive, "full",
+                                             log=lambda *a: None)
+            self.assertEqual(binary.name, "camoucat.exe")
+            self.assertTrue(archive.exists())  # user's file kept
+            # folder import (Light)
+            src = Path(tmp) / "ff"; src.mkdir()
+            (src / "firefox.exe").write_bytes(b"MZ")
+            binary = setup_mod.import_engine(home, src, "light",
+                                             log=lambda *a: None)
+            self.assertEqual(binary.name, "firefox.exe")
+            with self.assertRaises(RuntimeError):
+                setup_mod.import_engine(home, Path(tmp) / "nope.zip",
+                                        "full", log=lambda *a: None)

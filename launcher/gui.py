@@ -353,18 +353,65 @@ def run_gui(store: ProfileStore) -> int:
         launch_threads.append(thread)
         thread.start()
 
+    launch_btns: list = []
+
+    def _set_launch_enabled(enabled: bool) -> None:
+        for btn in launch_btns:
+            try:
+                btn.configure(state="normal" if enabled else "disabled")
+            except Exception:
+                pass
+
+    def _launch_log(msg: str) -> None:
+        try:
+            from .setup import setup_log
+            setup_log(store.home, log=lambda *a: None)(f"launch: {msg}")
+        except Exception:
+            pass
+
     def launch_named(name: str, extra_args=None) -> None:
+        # Immediate feedback on every click (v0.3.9: Launch used to
+        # look dead while engine/Tor work happened in a thread).
         try:
             mode = store.get(name).proxy_mode
         except Exception:
             mode = "custom"
-        status.set(launch_status(name, mode))
+        edition = engine_mod.get_edition(store.home, store.project_root)
+        status.set(f"Launch {name}: checking engine"
+                   f"{' (' + edition.capitalize() + ' version)' if edition else ''}…")
+        root.update_idletasks()
+        binary = engine_mod.find_browser(store.project_root,
+                                         home=store.home, edition=edition)
+        if not binary:
+            msg = ("Browser engine not found"
+                   + (f" for {edition.capitalize()} version" if edition else "")
+                   + ". Press Setup to download it, or Import Engine "
+                     "to use a zip/folder you already downloaded.")
+            status.set(f"Launch {name}: engine missing — Setup or Import Engine")
+            _launch_log(f"{name}: {msg}")
+            messagebox.showerror("Launch — engine missing", msg)
+            return
+        status.set(launch_status(name, mode) + f"  [{binary.name}]")
+        _launch_log(f"{name}: starting {binary} (mode={mode})")
+        _set_launch_enabled(False)
+        def started(p):
+            hib.register(name, p.pid)
+            root.after(0, lambda: (status.set(f"{name} running"),
+                                   _set_launch_enabled(True)))
+            _launch_log(f"{name}: running (pid {p.pid})")
         def work():
             try:
-                store.launch(name, extra_args=extra_args,
-                             on_started=lambda p: (hib.register(name, p.pid), root.after(0, lambda: status.set(f'{name} running'))))
+                store.launch(name, extra_args=extra_args, on_started=started)
+                root.after(0, lambda: status.set(f"{name} closed"))
+                _launch_log(f"{name}: closed")
             except Exception as exc:
-                schedule_error(root, messagebox.showerror, str(exc))
+                _launch_log(f"{name}: FAILED: {exc}")
+                root.after(0, lambda: (
+                    status.set(f"Launch {name} failed: {exc}"),
+                    _set_launch_enabled(True),
+                    messagebox.showerror(
+                        "Launch failed",
+                        f"{exc}\n\nDetails: {store.home / 'setup.log'}")))
             finally:
                 try:
                     hib.unregister(name)
@@ -580,9 +627,30 @@ def run_gui(store: ProfileStore) -> int:
             return None
         return "light" if answer else "full"
 
-    def run_setup_gui() -> None:
-        from .setup import run_setup
+    def import_engine_gui() -> None:
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="Import engine from file (Camoucat zip / mirror tar.xz)",
+            filetypes=[("Engine archive", "*.zip *.tar.xz *.txz *.exe"),
+                       ("All files", "*.*")])
+        if not path:
+            # Folder import: cancel file dialog -> offer folder.
+            if messagebox.askyesno(
+                    "Import engine",
+                    "No file chosen. Import from an extracted folder "
+                    "instead?"):
+                path = filedialog.askdirectory(
+                    title="Import engine from folder")
+            if not path:
+                return
         edition = choose_edition()
+        if edition is None:
+            return
+        run_setup_gui(edition=edition, import_path=path)
+
+    def run_setup_gui(edition=None, import_path=None) -> None:
+        from .setup import run_setup
+        edition = edition or choose_edition()
         if edition is None:
             status.set("Setup postponed — press Setup when ready.")
             return
@@ -598,6 +666,7 @@ def run_gui(store: ProfileStore) -> int:
             try:
                 result = run_setup(
                     store.home, store.project_root, edition=edition,
+                    import_path=import_path,
                     log=lambda msg: events.put(("log", str(msg))),
                     progress=lambda done, total: events.put(
                         ("progress", done, total)))
@@ -675,14 +744,19 @@ def run_gui(store: ProfileStore) -> int:
          ("Export Pack", export_pack, None),
          ("Import Pack", import_pack, None),
          ("URL Routing", routing_editor, None),
-         ("Setup", run_setup_gui, None), ("Refresh", refresh, None)],
+         ("Setup", run_setup_gui, None),
+         ("Import Engine", import_engine_gui, None),
+         ("Refresh", refresh, None)],
     ]
     for buttons in rows:
         bar = ttk.Frame(root)
         bar.pack(pady=3)
         for label, cmd, style_name in buttons:
-            ttk.Button(bar, text=label, command=cmd,
-                       style=style_name or "TButton").pack(side="left", padx=3)
+            btn = ttk.Button(bar, text=label, command=cmd,
+                             style=style_name or "TButton")
+            btn.pack(side="left", padx=3)
+            if label in ("▶ Launch", "🔥 Burner"):
+                launch_btns.append(btn)
 
     refresh()
     root.after(3000, refresh_loop)

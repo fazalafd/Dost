@@ -750,8 +750,81 @@ def download_firefox(home: Path, log=print, opener=None,
     return binary
 
 
+def import_engine(home: Path, source: Path, edition: str = "full",
+                  log=print) -> Path:
+    """Import a locally-downloaded engine instead of downloading:
+    upstream Camoucat zip (camoucat-*-win.x86_64.zip), Dost mirror
+    .tar.xz, a Firefox installer/tar.xz (Light), an extracted
+    folder, or the binary itself. Extracts/copies into the edition
+    engine dir and verifies the binary is really there."""
+    home, source = Path(home), Path(source).expanduser()
+    if not source.exists():
+        raise RuntimeError(f"import source not found: {source}")
+    dest_dir = home / ("engine-light" if edition == "light" else "engine")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    search = (engine_mod._search_firefox if edition == "light"
+              else engine_mod._search)
+    existing = search(dest_dir)
+    if existing:
+        log(f"engine already present: {existing}")
+        return existing
+    name = source.name.lower()
+    log(f"importing engine from {source} ...")
+    if source.is_dir():
+        binary = search(source)
+        if not binary:
+            raise RuntimeError(f"no browser binary found in folder {source}")
+        target = dest_dir / source.name
+        if target.resolve() != source.resolve():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+    elif name.endswith(".zip"):
+        _extract_engine_zip_keep(source, dest_dir, log=log)
+    elif name.endswith((".tar.xz", ".txz")):
+        safe_extract_tar_xz(source, dest_dir)
+    elif name.endswith(".exe") and edition == "light":
+        run = lambda cmd: subprocess.run(cmd).returncode
+        if run([str(source), "/S", f"/D={dest_dir / 'firefox'}"]) != 0:
+            raise RuntimeError("Firefox installer import failed")
+    elif source.is_file() and search(source):
+        target = dest_dir / source.name
+        shutil.copy2(source, target)
+    else:
+        raise RuntimeError(
+            f"unsupported import file {source.name}: use the Camoucat "
+            ".zip, mirror .tar.xz, Firefox installer (Light), an "
+            "extracted folder, or the browser binary")
+    binary = search(dest_dir)
+    if not binary:
+        raise RuntimeError(
+            f"imported {source.name} but no browser binary found "
+            f"inside {dest_dir}; check the archive is the Camoucat/"
+            "Firefox build for this OS")
+    if binary.suffix != ".exe":
+        binary.chmod(binary.stat().st_mode | 0o111)
+    log(f"engine imported and verified: {binary}")
+    return binary
+
+
+def _extract_engine_zip_keep(archive: Path, engine_dir: Path, log=print):
+    """Like _extract_engine_zip but never deletes the user's file."""
+    log("extracting engine ...")
+    with zipfile.ZipFile(archive) as zf:
+        dest = engine_dir.resolve()
+        for member in zf.infolist():
+            target = (dest / member.filename).resolve()
+            if dest != target and dest not in target.parents:
+                raise RuntimeError(f"unsafe path in archive: {member.filename!r}")
+        extract_dir = engine_dir
+        if os.name == "nt":
+            resolved = str(engine_dir.resolve())
+            if not resolved.startswith("\\\\?\\"):
+                extract_dir = Path("\\\\?\\" + resolved)
+        zf.extractall(extract_dir)
+
+
 def run_setup(home: Path, project_root: Path, with_tor: bool = True,
-              log=print, progress=None, edition: str | None = None) -> dict:
+              log=print, progress=None, edition: str | None = None,
+              import_path: Path | None = None) -> dict:
     """progress(downloaded, total) forwarded to engine/Tor downloads
     for GUI progress bars (total 0 = unknown).
     edition: "light" (Firefox ESR ~90 MB, no fingerprint spoofing)
@@ -763,7 +836,9 @@ def run_setup(home: Path, project_root: Path, with_tor: bool = True,
     edition = edition or engine_mod.get_edition(home, project_root) or "full"
     engine_mod.save_edition(home, edition)
     log(f"Setup: {engine_mod.EDITION_LABELS[edition]}")
-    if edition == "light":
+    if import_path:
+        binary = import_engine(home, Path(import_path), edition, log=log)
+    elif edition == "light":
         binary = (engine_mod.find_firefox(project_root, home=home)
                   or download_firefox(home, log=log, progress=progress))
     else:

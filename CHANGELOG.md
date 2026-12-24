@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.7 - 2026-12-24
+
+Release current `main` as v0.3.7. No application-code changes relative to
+v0.3.6; version bump only, after a UI and code audit (all 121 launcher
+tests passing, no blocking issues found).
+
 ## v0.3.6 - 2026-12-22
 
 Release current `main` as v0.3.6. No additional application-code changes

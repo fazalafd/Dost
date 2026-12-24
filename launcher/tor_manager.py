@@ -36,9 +36,16 @@ def find_tor(project_root: Path | None = None,
     if home:
         candidates += [Path(home) / "tor-bundle" / "tor" / "tor",
                        Path(home) / "tor-bundle" / "tor" / "tor.exe"]
+    roots = []
+    from .engine import app_dir
+    bundled = app_dir()
+    if bundled:
+        roots.append(bundled)
     if project_root:
-        candidates += [project_root / "engine" / "tor" / "tor",
-                       project_root / "engine" / "tor" / "tor.exe"]
+        roots.append(Path(project_root))
+    for root in roots:
+        candidates += [root / "engine" / "tor" / "tor",
+                       root / "engine" / "tor" / "tor.exe"]
     for candidate in candidates:
         if candidate.exists():
             return str(candidate)
